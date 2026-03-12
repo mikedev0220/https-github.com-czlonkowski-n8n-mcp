@@ -1,0 +1,299 @@
+{
+  "name": "Wedding RSVP - Reminder Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "hoursInterval": 6
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Schedule Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [200, 500]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Groups"
+        },
+        "options": {}
+      },
+      "id": "read-all-groups",
+      "name": "Read All Groups",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [460, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst REMINDER_MIN_HOURS = REMINDER_MIN_HOURS; // Replace with a number like 24\nconst minMs = REMINDER_MIN_HOURS * 60 * 60 * 1000;\nconst now = Date.now();\n\nconst eligible = [];\n\nfor (const item of items) {\n  const group = item.json;\n  const status = group.InvitationStatus;\n\n  // Only remind groups that are SENT or IN_PROGRESS\n  if (status !== 'SENT' && status !== 'IN_PROGRESS') continue;\n\n  // Check last message time to avoid spamming\n  const lastSent = group.LastMessageSentAt;\n  if (lastSent) {\n    const lastSentTime = new Date(lastSent).getTime();\n    if (now - lastSentTime < minMs) continue; // Too recent, skip\n  }\n\n  eligible.push({ json: group });\n}\n\nif (eligible.length === 0) {\n  return [{ json: { noReminders: true } }];\n}\n\nreturn eligible;"
+      },
+      "id": "filter-eligible",
+      "name": "Filter Eligible Groups",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [700, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "has-reminders",
+              "leftValue": "={{ $json.noReminders }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "notTrue" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "has-eligible",
+      "name": "Any Eligible?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [920, 400]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "loop-reminders",
+      "name": "Loop Over Groups",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [1140, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const group = $('Loop Over Groups').item.json;\nconst status = group.InvitationStatus;\n\nlet message = '';\n\nif (status === 'SENT') {\n  message = `Hi ${group.ContactName}, a friendly reminder about the wedding invitation of Michael & PARTNER_NAME. Please tap Start RSVP when you're ready!`;\n} else if (status === 'IN_PROGRESS') {\n  message = `Hi ${group.ContactName}, it looks like you started your RSVP but haven't finished yet. Please continue when you have a moment!`;\n}\n\nreturn [{ json: {\n  groupId: group.GroupID,\n  contactPhone: group.ContactPhone,\n  contactName: group.ContactName,\n  status: status,\n  message: message\n} }];"
+      },
+      "id": "build-reminder",
+      "name": "Build Reminder Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1360, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "is-sent",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "SENT",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "check-status-type",
+      "name": "Is SENT (needs button)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1580, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/WHATSAPP_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Build Reminder Message').item.json.contactPhone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"button\",\n    \"body\": {\n      \"text\": {{ JSON.stringify($('Build Reminder Message').item.json.message) }}\n    },\n    \"action\": {\n      \"buttons\": [\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"START_RSVP\",\n            \"title\": \"Start RSVP\"\n          }\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "id": "send-reminder-button",
+      "name": "Send Reminder (with Button)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1820, 220],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp Bearer Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/WHATSAPP_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Build Reminder Message').item.json.contactPhone }}\",\n  \"type\": \"text\",\n  \"text\": {\n    \"body\": {{ JSON.stringify($('Build Reminder Message').item.json.message) }}\n  }\n}",
+        "options": {}
+      },
+      "id": "send-reminder-text",
+      "name": "Send Reminder (Text Only)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1820, 400],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp Bearer Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Groups"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "GroupID": "={{ $('Build Reminder Message').item.json.groupId }}",
+            "LastMessageSentAt": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": ["GroupID"],
+          "schema": [
+            { "id": "GroupID", "displayName": "GroupID", "required": false, "defaultMatch": true, "canBeUsedToMatch": true, "type": "string" },
+            { "id": "LastMessageSentAt", "displayName": "LastMessageSentAt", "required": false, "defaultMatch": false, "canBeUsedToMatch": false, "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "update-last-sent",
+      "name": "Update LastMessageSentAt",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2060, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Small delay to avoid rate limiting\nawait new Promise(resolve => setTimeout(resolve, 2000));\nreturn $input.all();"
+      },
+      "id": "rate-limit-delay",
+      "name": "Rate Limit Delay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2280, 300]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [{ "node": "Read All Groups", "type": "main", "index": 0 }]
+      ]
+    },
+    "Manual Trigger": {
+      "main": [
+        [{ "node": "Read All Groups", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read All Groups": {
+      "main": [
+        [{ "node": "Filter Eligible Groups", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter Eligible Groups": {
+      "main": [
+        [{ "node": "Any Eligible?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Any Eligible?": {
+      "main": [
+        [{ "node": "Loop Over Groups", "type": "main", "index": 0 }],
+        null
+      ]
+    },
+    "Loop Over Groups": {
+      "main": [
+        null,
+        [{ "node": "Build Reminder Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Reminder Message": {
+      "main": [
+        [{ "node": "Is SENT (needs button)?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Is SENT (needs button)?": {
+      "main": [
+        [{ "node": "Send Reminder (with Button)", "type": "main", "index": 0 }],
+        [{ "node": "Send Reminder (Text Only)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Reminder (with Button)": {
+      "main": [
+        [{ "node": "Update LastMessageSentAt", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send Reminder (Text Only)": {
+      "main": [
+        [{ "node": "Update LastMessageSentAt", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update LastMessageSentAt": {
+      "main": [
+        [{ "node": "Rate Limit Delay", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rate Limit Delay": {
+      "main": [
+        [{ "node": "Loop Over Groups", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-03-12T00:00:00.000Z",
+  "versionId": "1"
+}

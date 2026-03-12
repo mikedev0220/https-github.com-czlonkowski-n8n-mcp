@@ -1,0 +1,5 @@
+GroupID,GuestIndex,GuestName,RSVP,RSVPUpdatedAt
+GRP001,1,Alice Johnson,PENDING,
+GRP002,1,Bob Williams,PENDING,
+GRP002,2,Carol Williams,PENDING,
+GRP002,3,Danny Williams,PENDING,

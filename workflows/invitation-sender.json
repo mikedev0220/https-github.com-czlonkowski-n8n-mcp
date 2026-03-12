@@ -1,0 +1,230 @@
+{
+  "name": "Wedding RSVP - Invitation Sender",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [200, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Groups"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "InvitationStatus",
+              "lookupValue": "NOT_SENT"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "read-unsent-groups",
+      "name": "Read Unsent Groups",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [420, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "loop-groups",
+      "name": "Loop Over Groups",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Guests"
+        },
+        "filtersUI": {
+          "values": [
+            {
+              "lookupColumn": "GroupID",
+              "lookupValue": "={{ $('Loop Over Groups').item.json.GroupID }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "read-group-guests",
+      "name": "Read Group Guests",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [860, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const group = $('Loop Over Groups').item.json;\nconst guests = $input.all().map(item => item.json);\n\n// Sort guests by GuestIndex\nguests.sort((a, b) => Number(a.GuestIndex) - Number(b.GuestIndex));\n\n// Build bullet list of guest names\nconst guestList = guests.map(g => `\\u2022 ${g.GuestName}`).join('\\n');\n\nconst message = `Hello ${group.ContactName}, you are invited to celebrate the wedding of Michael & PARTNER_NAME.\\n\\nThis invitation includes:\\n${guestList}\\n\\nPlease tap Start RSVP to begin.`;\n\nreturn [{\n  json: {\n    groupId: group.GroupID,\n    contactPhone: group.ContactPhone,\n    contactName: group.ContactName,\n    message: message,\n    guestCount: guests.length,\n    rowNumber: group.row_number\n  }\n}];"
+      },
+      "id": "build-intro-message",
+      "name": "Build Intro Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://graph.facebook.com/v21.0/WHATSAPP_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $json.contactPhone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"button\",\n    \"body\": {\n      \"text\": {{ JSON.stringify($json.message) }}\n    },\n    \"action\": {\n      \"buttons\": [\n        {\n          \"type\": \"reply\",\n          \"reply\": {\n            \"id\": \"START_RSVP\",\n            \"title\": \"Start RSVP\"\n          }\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "id": "send-whatsapp-invite",
+      "name": "Send WhatsApp Invitation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1300, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "WhatsApp Bearer Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": "Groups"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "GroupID": "={{ $('Build Intro Message').item.json.groupId }}",
+            "InvitationStatus": "SENT",
+            "CurrentGuestIndex": "1",
+            "LastMessageSentAt": "={{ new Date().toISOString() }}"
+          },
+          "matchingColumns": ["GroupID"],
+          "schema": [
+            { "id": "GroupID", "displayName": "GroupID", "required": false, "defaultMatch": true, "canBeUsedToMatch": true, "type": "string" },
+            { "id": "InvitationStatus", "displayName": "InvitationStatus", "required": false, "defaultMatch": false, "canBeUsedToMatch": false, "type": "string" },
+            { "id": "CurrentGuestIndex", "displayName": "CurrentGuestIndex", "required": false, "defaultMatch": false, "canBeUsedToMatch": false, "type": "string" },
+            { "id": "LastMessageSentAt", "displayName": "LastMessageSentAt", "required": false, "defaultMatch": false, "canBeUsedToMatch": false, "type": "string" }
+          ]
+        },
+        "options": {}
+      },
+      "id": "update-group-sent",
+      "name": "Update Group to SENT",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1520, 300],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Small delay to avoid rate limiting\nawait new Promise(resolve => setTimeout(resolve, 2000));\nreturn $input.all();"
+      },
+      "id": "rate-limit-delay",
+      "name": "Rate Limit Delay",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1740, 300]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [{ "node": "Read Unsent Groups", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Unsent Groups": {
+      "main": [
+        [{ "node": "Loop Over Groups", "type": "main", "index": 0 }]
+      ]
+    },
+    "Loop Over Groups": {
+      "main": [
+        null,
+        [{ "node": "Read Group Guests", "type": "main", "index": 0 }]
+      ]
+    },
+    "Read Group Guests": {
+      "main": [
+        [{ "node": "Build Intro Message", "type": "main", "index": 0 }]
+      ]
+    },
+    "Build Intro Message": {
+      "main": [
+        [{ "node": "Send WhatsApp Invitation", "type": "main", "index": 0 }]
+      ]
+    },
+    "Send WhatsApp Invitation": {
+      "main": [
+        [{ "node": "Update Group to SENT", "type": "main", "index": 0 }]
+      ]
+    },
+    "Update Group to SENT": {
+      "main": [
+        [{ "node": "Rate Limit Delay", "type": "main", "index": 0 }]
+      ]
+    },
+    "Rate Limit Delay": {
+      "main": [
+        [{ "node": "Loop Over Groups", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2026-03-12T00:00:00.000Z",
+  "versionId": "1"
+}

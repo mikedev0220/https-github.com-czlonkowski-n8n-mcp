@@ -1,0 +1,3 @@
+GroupID,ContactName,ContactPhone,InvitationStatus,CurrentGuestIndex,LastMessageSentAt,LastResponseAt,CompletedAt
+GRP001,Alice Johnson,14155551001,NOT_SENT,0,,,
+GRP002,Bob Williams,14155551002,NOT_SENT,0,,,
